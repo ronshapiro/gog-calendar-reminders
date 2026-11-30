@@ -35,7 +35,10 @@ Note: `--only daily` and `--only alarms` still respect each user's `enabled: tru
 
 ## Adding a new user
 
-1. Authenticate their account with `gog login <email>`.
+1. Authenticate their account with Calendar-only OAuth scopes:
+   ```bash
+   gog login <email> --services calendar
+   ```
 2. Copy `example.yaml` to `configs/<user>.yaml` (the `configs/` directory is gitignored) and edit `account`, `ignore_calendars`, title filters, and `enabled` flags.
 3. Verify with `uv run calendar-reminders configs/<user>.yaml --dry-run -v`.
 
