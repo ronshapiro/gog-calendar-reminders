@@ -1,0 +1,60 @@
+# Example per-user configuration for gog-calendar-reminders.
+# Copy this file into configs/<name>.yaml and customize it for each user.
+
+# Required: Google account email or alias configured in gogcli (`gog -a <account>`).
+account: user@example.com
+
+# Optional: IANA timezone (e.g., "America/New_York", "Europe/London").
+# If omitted, uses the primary calendar's timezone (or local system timezone).
+# timezone: America/New_York
+
+# Optional: Calendars to skip, matched case-insensitively against
+# calendar name (summary / summaryOverride) or calendar ID.
+ignore_calendars:
+  - "Holidays in United States"
+
+# Optional: Skip read-only / free-busy calendars since Google Calendar API
+# cannot modify event reminders on them (default: true).
+only_writable_calendars: true
+
+# Optional: Path to the `gog` executable (useful for cron/launchd where PATH is minimal).
+# gog_binary: /opt/homebrew/bin/gog
+
+# Optional: gogcli OAuth client profile (`--client`).
+# gog_client: default
+
+# Immediate push reminders for today's upcoming events.
+# Set enabled: false (or omit this section) to disable for this user.
+daily_reminders:
+  enabled: true
+  # Minutes in the future from now when the push notification should fire.
+  lead_time_minutes: 5
+  # Skip events where you declined the invite (default: true).
+  ignore_declined: true
+  # Skip all-day events (default: true).
+  ignore_all_day: true
+  # Case-insensitive event title filters to exclude from daily reminders:
+  ignore_title_prefixes:
+    - "alarm"
+  ignore_title_substrings: []
+  ignore_title_exact: []
+  ignore_title_regexes: []
+
+# Alarm event reminders.
+# Set enabled: false (or omit this section) to disable for this user.
+alarm_notifications:
+  enabled: true
+  # Minutes before the event start time for the alarm popup notification.
+  minutes_before: 1
+  # Remove any existing reminders on matched alarm events before adding the alarm reminder.
+  replace_existing_reminders: true
+  # Skip declined alarm events (default: false).
+  ignore_declined: false
+  # Skip all-day alarm events (default: false).
+  ignore_all_day: false
+  # Case-insensitive event title filters that identify alarm events:
+  match_title_prefixes:
+    - "alarm"
+  match_title_substrings: []
+  match_title_exact: []
+  match_title_regexes: []
