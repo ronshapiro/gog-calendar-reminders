@@ -56,6 +56,18 @@ class CalendarClientProtocol(Protocol):
         reminders: Sequence[ReminderOverride],
     ) -> dict[str, Any]: ...
 
+    def update_event(
+        self,
+        calendar_id: str,
+        event_id: str,
+        *,
+        reminders: Sequence[ReminderOverride] | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        start_timezone: str | None = None,
+        end_timezone: str | None = None,
+    ) -> dict[str, Any]: ...
+
 
 @dataclass(frozen=True)
 class ReminderAction:
@@ -69,6 +81,7 @@ class ReminderAction:
     status: ActionStatus
     reason: str = ""
     reminders: tuple[ReminderOverride, ...] = ()
+    end_time: datetime | None = None
 
 
 @dataclass
@@ -213,25 +226,35 @@ def is_user_declined(event: dict[str, Any], account: str) -> bool:
     return False
 
 
+def _parse_event_boundary(
+    boundary: dict[str, Any] | None,
+    default_timezone: Any,
+) -> tuple[datetime | None, bool, str | None]:
+    """Parse a Google Calendar start/end dict into (timestamp, is_all_day, iana_timezone)."""
+    boundary_object = boundary or {}
+    raw_timezone = str(boundary_object.get("timeZone") or "").strip() or None
+    raw_datetime = boundary_object.get("dateTime")
+    if isinstance(raw_datetime, str) and raw_datetime:
+        parsed_datetime = datetime.fromisoformat(raw_datetime)
+        if parsed_datetime.tzinfo is None:
+            parsed_datetime = parsed_datetime.replace(tzinfo=default_timezone)
+        return parsed_datetime, False, raw_timezone
+
+    raw_date = boundary_object.get("date")
+    if isinstance(raw_date, str) and raw_date:
+        parsed_date = date.fromisoformat(raw_date)
+        return datetime.combine(parsed_date, time.min, tzinfo=default_timezone), True, None
+
+    return None, False, None
+
+
 def parse_event_start(
     event: dict[str, Any],
     default_timezone: Any,
 ) -> tuple[datetime | None, bool]:
     """Parse an event's start timestamp and indicate whether it is an all-day event."""
-    start_object = event.get("start") or {}
-    raw_datetime = start_object.get("dateTime")
-    if isinstance(raw_datetime, str) and raw_datetime:
-        parsed_datetime = datetime.fromisoformat(raw_datetime)
-        if parsed_datetime.tzinfo is None:
-            parsed_datetime = parsed_datetime.replace(tzinfo=default_timezone)
-        return parsed_datetime, False
-
-    raw_date = start_object.get("date")
-    if isinstance(raw_date, str) and raw_date:
-        parsed_date = date.fromisoformat(raw_date)
-        return datetime.combine(parsed_date, time.min, tzinfo=default_timezone), True
-
-    return None, False
+    parsed_start, is_all_day, _ = _parse_event_boundary(event.get("start"), default_timezone)
+    return parsed_start, is_all_day
 
 
 def extract_reminders(event: dict[str, Any]) -> tuple[bool, list[ReminderOverride]]:
@@ -400,6 +423,96 @@ def _apply_daily_reminder(
     )
 
 
+@dataclass(frozen=True)
+class _AlarmDurationCap:
+    """Target start/end bounds when capping an alarm event's duration."""
+
+    start_time: datetime
+    end_time: datetime
+    start_timezone: str | None
+    end_timezone: str | None
+
+
+def _resolve_iana_timezone(raw_timezone: str | None) -> str | None:
+    if not raw_timezone:
+        return None
+    try:
+        ZoneInfo(raw_timezone)
+    except ZoneInfoNotFoundError:
+        return None
+    return raw_timezone
+
+
+def _compute_capped_alarm_bounds(
+    event: dict[str, Any],
+    max_duration_minutes: int | None,
+    default_timezone: Any,
+) -> _AlarmDurationCap | None:
+    """Return capped start/end bounds when a timed alarm event exceeds max_duration_minutes."""
+    if max_duration_minutes is None:
+        return None
+
+    start_time, start_is_all_day, raw_start_timezone = _parse_event_boundary(
+        event.get("start"),
+        default_timezone,
+    )
+    end_time, end_is_all_day, raw_end_timezone = _parse_event_boundary(
+        event.get("end"),
+        default_timezone,
+    )
+    if start_time is None or end_time is None or start_is_all_day or end_is_all_day:
+        return None
+
+    max_duration = timedelta(minutes=max_duration_minutes)
+    if end_time - start_time <= max_duration:
+        return None
+
+    start_timezone = _resolve_iana_timezone(raw_start_timezone)
+    end_timezone = _resolve_iana_timezone(raw_end_timezone) or start_timezone
+    normalized_start_time = (
+        start_time.astimezone(ZoneInfo(start_timezone))
+        if start_timezone is not None
+        else start_time
+    )
+    capped_end_time = start_time + max_duration
+    if end_timezone is not None:
+        capped_end_time = capped_end_time.astimezone(ZoneInfo(end_timezone))
+    elif end_time.tzinfo is not None:
+        capped_end_time = capped_end_time.astimezone(end_time.tzinfo)
+
+    return _AlarmDurationCap(
+        start_time=normalized_start_time,
+        end_time=capped_end_time,
+        start_timezone=start_timezone,
+        end_timezone=end_timezone,
+    )
+
+
+def _format_alarm_change_reason(
+    desired_overrides: Sequence[ReminderOverride],
+    reminders_need_update: bool,
+    duration_cap: _AlarmDurationCap | None,
+    max_duration_minutes: int | None,
+    is_dry_run: bool,
+) -> str:
+    change_parts: list[str] = []
+    if reminders_need_update:
+        formatted_reminders = ", ".join(item.format_for_gog() for item in desired_overrides)
+        change_parts.append(f"set reminders to {formatted_reminders}")
+    if duration_cap is not None:
+        formatted_end_time = (
+            duration_cap.end_time.strftime("%H:%M:%S")
+            if duration_cap.end_time.second
+            else duration_cap.end_time.strftime("%H:%M")
+        )
+        verb = "cap" if is_dry_run else "capped"
+        change_parts.append(
+            f"{verb} end time to {formatted_end_time} (max {max_duration_minutes}m)"
+        )
+    joined = " and ".join(change_parts)
+    return f"would {joined}" if is_dry_run else joined
+
+
 def _apply_alarm_notification(
     calendar: CalendarInfo,
     event: dict[str, Any],
@@ -467,7 +580,14 @@ def _apply_alarm_notification(
                 )
             desired_overrides.append(target_reminder)
 
-    if not use_default and existing_overrides == desired_overrides:
+    reminders_need_update = use_default or existing_overrides != desired_overrides
+    duration_cap = _compute_capped_alarm_bounds(
+        event=event,
+        max_duration_minutes=alarm_config.max_duration_minutes,
+        default_timezone=default_timezone,
+    )
+
+    if not reminders_need_update and duration_cap is None:
         return ReminderAction(
             mode="alarms",
             calendar_name=calendar.display_name,
@@ -479,6 +599,7 @@ def _apply_alarm_notification(
             reminders=tuple(desired_overrides),
         )
 
+    capped_end_time = duration_cap.end_time if duration_cap is not None else None
     if dry_run:
         return ReminderAction(
             mode="alarms",
@@ -487,12 +608,27 @@ def _apply_alarm_notification(
             event_id=event_id,
             title=title,
             status="dry_run",
-            reason=f"would set reminders to {', '.join(item.format_for_gog() for item in desired_overrides)}",
+            reason=_format_alarm_change_reason(
+                desired_overrides=desired_overrides,
+                reminders_need_update=reminders_need_update,
+                duration_cap=duration_cap,
+                max_duration_minutes=alarm_config.max_duration_minutes,
+                is_dry_run=True,
+            ),
             reminders=tuple(desired_overrides),
+            end_time=capped_end_time,
         )
 
     try:
-        client.update_event_reminders(calendar.calendar_id, event_id, desired_overrides)
+        client.update_event(
+            calendar.calendar_id,
+            event_id,
+            reminders=desired_overrides if reminders_need_update else None,
+            start_time=duration_cap.start_time if duration_cap is not None else None,
+            end_time=capped_end_time,
+            start_timezone=duration_cap.start_timezone if duration_cap is not None else None,
+            end_timezone=duration_cap.end_timezone if duration_cap is not None else None,
+        )
     except GogCommandError as exc:
         LOGGER.error("Error processing alarm notification for %r: %s", title, exc)
         return ReminderAction(
@@ -504,6 +640,7 @@ def _apply_alarm_notification(
             status="error",
             reason=str(exc),
             reminders=tuple(desired_overrides),
+            end_time=capped_end_time,
         )
 
     return ReminderAction(
@@ -513,8 +650,15 @@ def _apply_alarm_notification(
         event_id=event_id,
         title=title,
         status="updated",
-        reason=f"set reminders to {', '.join(item.format_for_gog() for item in desired_overrides)}",
+        reason=_format_alarm_change_reason(
+            desired_overrides=desired_overrides,
+            reminders_need_update=reminders_need_update,
+            duration_cap=duration_cap,
+            max_duration_minutes=alarm_config.max_duration_minutes,
+            is_dry_run=False,
+        ),
         reminders=tuple(desired_overrides),
+        end_time=capped_end_time,
     )
 
 

@@ -143,3 +143,85 @@ def test_gog_command_failure_raises_error(monkeypatch: pytest.MonkeyPatch) -> No
     client = GogCalendarClient(account="user@example.com", gog_binary="/usr/bin/gog")
     with pytest.raises(GogCommandError, match="permission denied"):
         client.list_calendars()
+
+
+def test_update_event_with_times_and_reminders(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured_commands.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout='{"event": {"id": "evt1"}}', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    client = GogCalendarClient(account="user@example.com", gog_binary="/usr/bin/gog")
+    timezone = ZoneInfo("America/New_York")
+    start_time = datetime(2026, 11, 30, 15, 0, tzinfo=timezone)
+    end_time = datetime(2026, 11, 30, 15, 5, tzinfo=timezone)
+
+    client.update_event(
+        "cal1",
+        "evt1",
+        reminders=[ReminderOverride("popup", 1)],
+        start_time=start_time,
+        end_time=end_time,
+        start_timezone="America/New_York",
+        end_timezone="America/New_York",
+    )
+    client.update_event(
+        "cal1",
+        "evt2",
+        start_time=start_time,
+        end_time=end_time,
+    )
+
+    assert captured_commands[0] == [
+        "/usr/bin/gog",
+        "calendar",
+        "update",
+        "cal1",
+        "evt1",
+        "-a",
+        "user@example.com",
+        "--json",
+        "--no-input",
+        "--reminder",
+        "popup:1m",
+        "--from",
+        "2026-11-30T15:00:00-05:00",
+        "--start-timezone",
+        "America/New_York",
+        "--to",
+        "2026-11-30T15:05:00-05:00",
+        "--end-timezone",
+        "America/New_York",
+        "--send-updates",
+        "none",
+    ]
+    assert captured_commands[1] == [
+        "/usr/bin/gog",
+        "calendar",
+        "update",
+        "cal1",
+        "evt2",
+        "-a",
+        "user@example.com",
+        "--json",
+        "--no-input",
+        "--from",
+        "2026-11-30T15:00:00-05:00",
+        "--to",
+        "2026-11-30T15:05:00-05:00",
+        "--send-updates",
+        "none",
+    ]
+
+
+def test_update_event_validates_arguments() -> None:
+    client = GogCalendarClient(account="user@example.com", gog_binary="/usr/bin/gog")
+    with pytest.raises(ValueError, match="At least one update field"):
+        client.update_event("cal1", "evt1")
+    with pytest.raises(ValueError, match="start_timezone requires start_time"):
+        client.update_event("cal1", "evt1", reminders=[], start_timezone="UTC")
+    with pytest.raises(ValueError, match="end_timezone requires end_time"):
+        client.update_event("cal1", "evt1", reminders=[], end_timezone="UTC")

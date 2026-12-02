@@ -5,7 +5,7 @@ Configure daily Google Calendar push reminders and alarm notifications via [`gog
 ## What it does
 
 - **`daily_reminders`**: For each non-ignored event later today, adds a popup reminder scheduled `lead_time_minutes` (default `5`) in the future from now so Google Calendar syncs and pushes it immediately to mobile devices.
-- **`alarm_notifications`**: For each event matching the alarm title filters (e.g., starting with `"alarm"`), replaces existing reminders with a single popup reminder `minutes_before` (default `1`) before the event starts.
+- **`alarm_notifications`**: For each event matching the alarm title filters (e.g., starting with `"alarm"`), replaces existing reminders with a single popup reminder `minutes_before` (default `1`) before the event starts and caps timed alarm events at `max_duration_minutes` (default `5`) from their start.
 
 Each user has their own YAML file specifying their `gogcli` account, ignored calendars, title filters (prefixes, substrings, exact matches, or regexes), and which of the two features are enabled.
 

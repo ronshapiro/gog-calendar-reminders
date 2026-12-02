@@ -205,6 +205,43 @@ class GogCalendarClient:
         payload = self._run_json(command)
         return list(payload.get("events") or [])
 
+    def update_event(
+        self,
+        calendar_id: str,
+        event_id: str,
+        *,
+        reminders: Sequence[ReminderOverride] | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        start_timezone: str | None = None,
+        end_timezone: str | None = None,
+    ) -> dict[str, Any]:
+        """Update an event's reminders and/or start/end times via `gog calendar update`."""
+        if reminders is None and start_time is None and end_time is None:
+            raise ValueError("At least one update field must be provided")
+        if start_timezone and start_time is None:
+            raise ValueError("start_timezone requires start_time")
+        if end_timezone and end_time is None:
+            raise ValueError("end_timezone requires end_time")
+
+        command = self._base_command("calendar", "update", calendar_id, event_id)
+        if reminders is not None:
+            if not reminders:
+                command.append("--no-reminders")
+            else:
+                for reminder in reminders:
+                    command.extend(["--reminder", reminder.format_for_gog()])
+        if start_time is not None:
+            command.extend(["--from", start_time.isoformat()])
+            if start_timezone:
+                command.extend(["--start-timezone", start_timezone])
+        if end_time is not None:
+            command.extend(["--to", end_time.isoformat()])
+            if end_timezone:
+                command.extend(["--end-timezone", end_timezone])
+        command.extend(["--send-updates", "none"])
+        return self._run_json(command)
+
     def update_event_reminders(
         self,
         calendar_id: str,
@@ -212,11 +249,4 @@ class GogCalendarClient:
         reminders: Sequence[ReminderOverride],
     ) -> dict[str, Any]:
         """Replace an event's custom reminders via `gog calendar update`."""
-        command = self._base_command("calendar", "update", calendar_id, event_id)
-        if not reminders:
-            command.append("--no-reminders")
-        else:
-            for reminder in reminders:
-                command.extend(["--reminder", reminder.format_for_gog()])
-        command.extend(["--send-updates", "none"])
-        return self._run_json(command)
+        return self.update_event(calendar_id, event_id, reminders=reminders)

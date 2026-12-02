@@ -66,7 +66,38 @@ alarm_notifications:
     assert loaded.daily_reminders.ignore_titles.substrings == ("optional",)
     assert loaded.alarm_notifications.enabled is True
     assert loaded.alarm_notifications.minutes_before == 2
+    assert loaded.alarm_notifications.max_duration_minutes == 5
     assert loaded.alarm_notifications.match_titles.prefixes == ("alarm",)
+
+
+def test_load_config_alarm_max_duration_variants(tmp_path: Path) -> None:
+    custom_file = tmp_path / "custom.yaml"
+    custom_file.write_text(
+        """
+account: custom@example.com
+alarm_notifications:
+  enabled: true
+  max_duration_minutes: 3
+  match_title_prefixes:
+    - "alarm"
+""",
+        encoding="utf-8",
+    )
+    assert load_config(custom_file).alarm_notifications.max_duration_minutes == 3
+
+    disabled_cap_file = tmp_path / "disabled_cap.yaml"
+    disabled_cap_file.write_text(
+        """
+account: nocap@example.com
+alarm_notifications:
+  enabled: true
+  max_duration_minutes: null
+  match_title_prefixes:
+    - "alarm"
+""",
+        encoding="utf-8",
+    )
+    assert load_config(disabled_cap_file).alarm_notifications.max_duration_minutes is None
 
 
 def test_load_config_enables_only_one_mode(tmp_path: Path) -> None:
@@ -146,6 +177,36 @@ daily_reminders:
     )
     with pytest.raises(ConfigError, match="Invalid regex"):
         load_config(bad_regex)
+
+    negative_max_duration = tmp_path / "negative_max_duration.yaml"
+    negative_max_duration.write_text(
+        """
+account: a@example.com
+alarm_notifications:
+  enabled: true
+  max_duration_minutes: -1
+  match_title_prefixes:
+    - "alarm"
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="max_duration_minutes"):
+        load_config(negative_max_duration)
+
+    bool_max_duration = tmp_path / "bool_max_duration.yaml"
+    bool_max_duration.write_text(
+        """
+account: a@example.com
+alarm_notifications:
+  enabled: true
+  max_duration_minutes: true
+  match_title_prefixes:
+    - "alarm"
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="max_duration_minutes"):
+        load_config(bool_max_duration)
 
 
 def test_load_configs_from_directory_skips_underscore_files(tmp_path: Path) -> None:
