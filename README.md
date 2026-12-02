@@ -42,6 +42,31 @@ Note: `--only daily` and `--only alarms` still respect each user's `enabled: tru
 2. Copy `example.yaml` to `configs/<user>.yaml` (the `configs/` directory is gitignored) and edit `account`, `ignore_calendars`, title filters, and `enabled` flags.
 3. Verify with `uv run calendar-reminders configs/<user>.yaml --dry-run -v`.
 
+## macOS LaunchAgents & Auto-Updates
+
+To keep `launchd` jobs always running the latest code from `main` (without interfering with feature branches in your working checkout):
+
+```bash
+# Install the deploy worktree, Git hooks, and 60-second GitHub auto-update poller
+./scripts/install-service.sh
+
+# Check deployed commit, LaunchAgent states, and recent auto-update logs
+./scripts/status-service.sh
+
+# Manually sync the deploy binary and restart/reload LaunchAgents
+./scripts/restart-service.sh
+
+# Stop and remove the auto-update poller LaunchAgent
+./scripts/uninstall-service.sh
+```
+
+How it works:
+
+- **Dedicated deploy worktree (`~/.local/share/gog-calendar-reminders/deploy`)**: LaunchAgents run `~/.local/share/gog-calendar-reminders/deploy/.venv/bin/calendar-reminders`, while per-user configs stay in `configs/` inside your main checkout. Existing `calendar-reminders` LaunchAgents in `~/Library/LaunchAgents/` are automatically migrated to the deployed binary.
+- **GitHub polling (`com.<user>.gog-calendar-reminders-autoupdate`)**: Polls `origin/main` every 60 seconds. When new commits are merged on GitHub, it resets the deploy worktree, runs `uv sync --frozen`, restarts interval/run-at-load agents (such as alarms) via `launchctl kickstart -k`, and reloads calendar-scheduled daily agents via `launchctl bootout`/`bootstrap` without triggering an off-schedule daily run.
+- **Git hooks (`post-commit`, `post-merge`, `post-rewrite`)**: Configured via `core.hooksPath` to immediately rebuild the deployed binary and restart/reload LaunchAgents whenever `main` is updated locally, leaving feature branches untouched.
+- **Plist templates**: Generic LaunchAgent templates for alarms, daily reminders, and auto-updates live in `launchd/`.
+
 ## Development
 
 ```bash

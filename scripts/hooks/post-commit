@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+current_branch=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+
+if [ "$current_branch" = "main" ]; then
+    target_commit=$(git rev-parse HEAD 2>/dev/null || true)
+    hook_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    restart_script="$hook_directory/../restart-service.sh"
+
+    echo "========================================================"
+    echo "[Git Hook: post-commit] Commit on 'main' branch detected ($target_commit)."
+    echo "[Git Hook: post-commit] Updating deploy binary and restarting LaunchAgents..."
+    echo "========================================================"
+
+    if [ -x "$restart_script" ]; then
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_PREFIX \
+            "$restart_script" "$target_commit"
+    fi
+else
+    echo "[Git Hook: post-commit] Commit on branch '$current_branch' (not 'main'). Production LaunchAgents untouched."
+fi

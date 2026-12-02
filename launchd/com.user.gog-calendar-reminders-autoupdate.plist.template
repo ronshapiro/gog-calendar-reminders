@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>__AUTOUPDATE_LABEL__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__AUTOUPDATE_SCRIPT__</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__REPOSITORY_DIRECTORY__</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__PATH__</string>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>GOG_CALENDAR_REMINDERS_REPO_DIR</key>
+        <string>__REPOSITORY_DIRECTORY__</string>
+        <key>GOG_CALENDAR_REMINDERS_DEPLOY_DIR</key>
+        <string>__DEPLOY_DIRECTORY__</string>
+        <key>GOG_CALENDAR_REMINDERS_LOG_DIR</key>
+        <string>__LOG_DIRECTORY__</string>
+        <key>GOG_CALENDAR_REMINDERS_LABEL_PREFIX</key>
+        <string>__LABEL_PREFIX__</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__LOG_DIRECTORY__/autoupdate.log</string>
+    <key>StandardErrorPath</key>
+    <string>__LOG_DIRECTORY__/autoupdate.err.log</string>
+</dict>
+</plist>
