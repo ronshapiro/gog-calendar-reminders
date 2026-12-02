@@ -43,6 +43,7 @@ _ALLOWED_ALARM_KEYS = frozenset(
     {
         "enabled",
         "minutes_before",
+        "max_duration_minutes",
         "ignore_declined",
         "ignore_all_day",
         "replace_existing_reminders",
@@ -113,10 +114,11 @@ class DailyRemindersConfig:
 
 @dataclass(frozen=True)
 class AlarmNotificationsConfig:
-    """Configuration for alarm event popup reminders."""
+    """Configuration for alarm event popup reminders and duration capping."""
 
     enabled: bool = False
     minutes_before: int = 1
+    max_duration_minutes: int | None = 5
     ignore_declined: bool = False
     ignore_all_day: bool = False
     replace_existing_reminders: bool = True
@@ -248,6 +250,16 @@ def _parse_alarm_notifications(raw_section: Any) -> AlarmNotificationsConfig:
         minimum=0,
         maximum=MAX_GOOGLE_REMINDER_MINUTES,
     )
+    raw_max_duration = raw_section.get("max_duration_minutes", 5)
+    max_duration_minutes = (
+        None
+        if raw_max_duration is None
+        else _parse_int(
+            raw_max_duration,
+            "alarm_notifications.max_duration_minutes",
+            minimum=0,
+        )
+    )
     ignore_declined = _parse_bool(
         raw_section.get("ignore_declined", False),
         "alarm_notifications.ignore_declined",
@@ -286,6 +298,7 @@ def _parse_alarm_notifications(raw_section: Any) -> AlarmNotificationsConfig:
     return AlarmNotificationsConfig(
         enabled=enabled,
         minutes_before=minutes_before,
+        max_duration_minutes=max_duration_minutes,
         ignore_declined=ignore_declined,
         ignore_all_day=ignore_all_day,
         replace_existing_reminders=replace_existing_reminders,

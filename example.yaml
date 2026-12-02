@@ -46,6 +46,8 @@ alarm_notifications:
   enabled: true
   # Minutes before the event start time for the alarm popup notification.
   minutes_before: 1
+  # Maximum duration in minutes from the event start time (default: 5; set null to disable).
+  max_duration_minutes: 5
   # Remove any existing reminders on matched alarm events before adding the alarm reminder.
   replace_existing_reminders: true
   # Skip declined alarm events (default: false).

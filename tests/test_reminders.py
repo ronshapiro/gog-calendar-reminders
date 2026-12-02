@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -25,6 +26,19 @@ from calendar_reminders.reminders import (
 )
 
 
+@dataclass(frozen=True)
+class RecordedEventUpdate:
+    """Captured arguments from FakeCalendarClient.update_event."""
+
+    calendar_id: str
+    event_id: str
+    reminders: list[ReminderOverride] | None
+    start_time: datetime | None
+    end_time: datetime | None
+    start_timezone: str | None
+    end_timezone: str | None
+
+
 class FakeCalendarClient:
     """In-memory test double for GogCalendarClient."""
 
@@ -38,6 +52,7 @@ class FakeCalendarClient:
         self.events = events
         self.failing_event_ids = failing_event_ids or set()
         self.updates: list[tuple[str, str, list[ReminderOverride]]] = []
+        self.event_updates: list[RecordedEventUpdate] = []
         self.queried_calendar_ids: list[str] = []
 
     def list_calendars(self) -> list[CalendarInfo]:
@@ -61,9 +76,35 @@ class FakeCalendarClient:
         event_id: str,
         reminders: Sequence[ReminderOverride],
     ) -> dict[str, Any]:
+        return self.update_event(calendar_id, event_id, reminders=reminders)
+
+    def update_event(
+        self,
+        calendar_id: str,
+        event_id: str,
+        *,
+        reminders: Sequence[ReminderOverride] | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        start_timezone: str | None = None,
+        end_timezone: str | None = None,
+    ) -> dict[str, Any]:
         if event_id in self.failing_event_ids:
             raise GogCommandError("simulated API error", command=["gog"])
-        self.updates.append((calendar_id, event_id, list(reminders)))
+        reminder_list = list(reminders) if reminders is not None else None
+        if reminder_list is not None:
+            self.updates.append((calendar_id, event_id, reminder_list))
+        self.event_updates.append(
+            RecordedEventUpdate(
+                calendar_id=calendar_id,
+                event_id=event_id,
+                reminders=reminder_list,
+                start_time=start_time,
+                end_time=end_time,
+                start_timezone=start_timezone,
+                end_timezone=end_timezone,
+            )
+        )
         return {"event": {"id": event_id}}
 
 
@@ -236,22 +277,24 @@ def test_run_for_user_daily_and_alarms() -> None:
             "start": {"date": "2026-11-30"},
             "reminders": {"useDefault": True},
         },
-        # Alarm event with default reminders -> skipped by daily, updated by alarms to popup:1m
+        # Alarm event with default reminders and 1h duration -> sets popup:1m and caps end to +5m
         {
             "CalendarID": "user@example.com",
             "id": "event_alarm_new",
             "iCalUID": "alarm1@google.com",
             "summary": "Alarm: catch train",
-            "start": {"dateTime": "2026-11-30T15:00:00-05:00"},
+            "start": {"dateTime": "2026-11-30T15:00:00-05:00", "timeZone": "America/New_York"},
+            "end": {"dateTime": "2026-11-30T16:00:00-05:00", "timeZone": "America/New_York"},
             "reminders": {"useDefault": True},
         },
-        # Alarm event already set to popup:1m -> idempotent, no API call
+        # Alarm event already set to popup:1m and 5m duration -> idempotent, no API call
         {
             "CalendarID": "user@example.com",
             "id": "event_alarm_done",
             "iCalUID": "alarm2@google.com",
             "summary": "Alarm: take pills",
             "start": {"dateTime": "2026-11-30T16:00:00-05:00"},
+            "end": {"dateTime": "2026-11-30T16:05:00-05:00"},
             "reminders": {"overrides": [{"method": "popup", "minutes": 1}]},
         },
     ]
@@ -290,6 +333,15 @@ def test_run_for_user_daily_and_alarms() -> None:
         ),
         ("user@example.com", "event_alarm_new", [ReminderOverride("popup", 1)]),
     ]
+    assert client.event_updates[-1] == RecordedEventUpdate(
+        calendar_id="user@example.com",
+        event_id="event_alarm_new",
+        reminders=[ReminderOverride("popup", 1)],
+        start_time=datetime(2026, 11, 30, 15, 0, tzinfo=timezone),
+        end_time=datetime(2026, 11, 30, 15, 5, tzinfo=timezone),
+        start_timezone="America/New_York",
+        end_timezone="America/New_York",
+    )
 
 
 def test_run_for_user_dry_run_makes_no_updates() -> None:
@@ -384,3 +436,167 @@ def test_run_for_user_continues_after_single_event_error() -> None:
     assert client.updates == [
         ("user@example.com", "event_ok", [ReminderOverride("popup", 175)])
     ]
+
+
+def test_alarm_duration_capping_edge_cases() -> None:
+    timezone = ZoneInfo("America/New_York")
+    now = datetime(2026, 11, 1, 0, 0, tzinfo=timezone)
+
+    events = [
+        # Reminder already configured, but duration is 30m -> caps end time only
+        {
+            "CalendarID": "user@example.com",
+            "id": "alarm_long_only",
+            "iCalUID": "a1@google.com",
+            "summary": "Alarm: shorten only",
+            "start": {"dateTime": "2026-11-01T09:00:00-05:00"},
+            "end": {"dateTime": "2026-11-01T09:30:00-05:00"},
+            "reminders": {"overrides": [{"method": "popup", "minutes": 1}]},
+        },
+        # Shorter than 5m (3m) with default reminders -> updates reminders only
+        {
+            "CalendarID": "user@example.com",
+            "id": "alarm_short",
+            "iCalUID": "a2@google.com",
+            "summary": "Alarm: already short",
+            "start": {"dateTime": "2026-11-01T10:00:00-05:00"},
+            "end": {"dateTime": "2026-11-01T10:03:00-05:00"},
+            "reminders": {"useDefault": True},
+        },
+        # Crosses DST fall-back boundary -> capped end preserves America/New_York offset
+        {
+            "CalendarID": "user@example.com",
+            "id": "alarm_dst",
+            "iCalUID": "a3@google.com",
+            "summary": "Alarm: fall back",
+            "start": {"dateTime": "2026-11-01T01:58:00-04:00", "timeZone": "America/New_York"},
+            "end": {"dateTime": "2026-11-01T02:30:00-05:00", "timeZone": "America/New_York"},
+            "reminders": {"useDefault": True},
+        },
+        # All-day alarm event -> reminder updated, duration not capped
+        {
+            "CalendarID": "user@example.com",
+            "id": "alarm_allday",
+            "iCalUID": "a4@google.com",
+            "summary": "Alarm: all day",
+            "start": {"date": "2026-11-01"},
+            "end": {"date": "2026-11-02"},
+            "reminders": {"useDefault": True},
+        },
+    ]
+
+    config = UserConfig(
+        account="user@example.com",
+        alarm_notifications=AlarmNotificationsConfig(
+            enabled=True,
+            minutes_before=1,
+            max_duration_minutes=5,
+            ignore_all_day=False,
+            match_titles=TitleFilterConfig(prefixes=("alarm",)),
+        ),
+    )
+
+    client = FakeCalendarClient(_sample_calendars(), events)
+    summary = run_for_user(config, client=client, only_mode="alarms", current_time=now)
+
+    assert summary.error_count == 0
+    assert [action.status for action in summary.actions] == [
+        "updated",
+        "updated",
+        "updated",
+        "updated",
+    ]
+    assert client.event_updates == [
+        RecordedEventUpdate(
+            calendar_id="user@example.com",
+            event_id="alarm_long_only",
+            reminders=None,
+            start_time=datetime(2026, 11, 1, 9, 0, tzinfo=timezone),
+            end_time=datetime(2026, 11, 1, 9, 5, tzinfo=timezone),
+            start_timezone=None,
+            end_timezone=None,
+        ),
+        RecordedEventUpdate(
+            calendar_id="user@example.com",
+            event_id="alarm_short",
+            reminders=[ReminderOverride("popup", 1)],
+            start_time=None,
+            end_time=None,
+            start_timezone=None,
+            end_timezone=None,
+        ),
+        RecordedEventUpdate(
+            calendar_id="user@example.com",
+            event_id="alarm_dst",
+            reminders=[ReminderOverride("popup", 1)],
+            start_time=datetime(2026, 11, 1, 1, 58, tzinfo=timezone),
+            end_time=datetime(2026, 11, 1, 1, 3, fold=1, tzinfo=timezone),
+            start_timezone="America/New_York",
+            end_timezone="America/New_York",
+        ),
+        RecordedEventUpdate(
+            calendar_id="user@example.com",
+            event_id="alarm_allday",
+            reminders=[ReminderOverride("popup", 1)],
+            start_time=None,
+            end_time=None,
+            start_timezone=None,
+            end_timezone=None,
+        ),
+    ]
+    assert client.event_updates[2].start_time is not None
+    assert client.event_updates[2].end_time is not None
+    assert client.event_updates[2].start_time.isoformat() == "2026-11-01T01:58:00-04:00"
+    assert client.event_updates[2].end_time.isoformat() == "2026-11-01T01:03:00-05:00"
+
+
+def test_alarm_duration_cap_can_be_disabled_and_supports_dry_run() -> None:
+    timezone = ZoneInfo("America/New_York")
+    now = datetime(2026, 11, 30, 6, 0, tzinfo=timezone)
+
+    events = [
+        {
+            "CalendarID": "user@example.com",
+            "id": "alarm_long",
+            "iCalUID": "a1@google.com",
+            "summary": "Alarm: long",
+            "start": {"dateTime": "2026-11-30T15:00:00-05:00"},
+            "end": {"dateTime": "2026-11-30T16:00:00-05:00"},
+            "reminders": {"overrides": [{"method": "popup", "minutes": 1}]},
+        }
+    ]
+
+    disabled_config = UserConfig(
+        account="user@example.com",
+        alarm_notifications=AlarmNotificationsConfig(
+            enabled=True,
+            minutes_before=1,
+            max_duration_minutes=None,
+            match_titles=TitleFilterConfig(prefixes=("alarm",)),
+        ),
+    )
+    client = FakeCalendarClient(_sample_calendars(), events)
+    disabled_summary = run_for_user(disabled_config, client=client, only_mode="alarms", current_time=now)
+    assert disabled_summary.actions[0].status == "already_configured"
+    assert client.event_updates == []
+
+    capped_config = UserConfig(
+        account="user@example.com",
+        alarm_notifications=AlarmNotificationsConfig(
+            enabled=True,
+            minutes_before=1,
+            max_duration_minutes=5,
+            match_titles=TitleFilterConfig(prefixes=("alarm",)),
+        ),
+    )
+    dry_run_summary = run_for_user(
+        capped_config,
+        client=client,
+        only_mode="alarms",
+        current_time=now,
+        dry_run=True,
+    )
+    assert dry_run_summary.actions[0].status == "dry_run"
+    assert dry_run_summary.actions[0].end_time == datetime(2026, 11, 30, 15, 5, tzinfo=timezone)
+    assert "cap end time to 15:05 (max 5m)" in dry_run_summary.actions[0].reason
+    assert client.event_updates == []
